@@ -15,7 +15,7 @@ load_dotenv(_PROJECT_ROOT / ".env")
 RAW_DIR = _PROJECT_ROOT / "data" / "raw"
 
 TABLE_FILES = {
-    "users": ("users.csv",), # через запятые чтобы был картеж 
+    "users": ("users.csv",), # через запятые чтобы был картеж (имя файла, )
     "volunteers": ("volunteers.csv",),
     "wishes": ("wishes.csv",),
     "wish_comments": ("wish_comments.csv",),
@@ -52,7 +52,7 @@ def load_stage():
         file_path = _resolve_csv(candidates)
         df = pd.read_csv(file_path, na_values=["NULL"])
         df.to_sql(table_name, engine, schema="stage", if_exists="replace", index=False)
-        print(f"Loaded stage.{table_name}: {len(df)} rows")
+        print(f"Загружено в stage.{table_name}: {len(df)} строк")
 
 
 if __name__ == "__main__":

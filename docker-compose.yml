@@ -1,16 +1,41 @@
+x-airflow-common: &airflow-common # якорь, чтобы не было дублирования в конфигурациях сервисов
+  build: .                     
+  env_file:
+    - .env # переменные из .env для всех сервисов Airflow 
+  environment:
+    - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+    - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres_airflow:5432/airflow
+    - AIRFLOW__WEBSERVER__RBAC=True
+    - AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE=Europe/Moscow
+
+    - POSTGRES_HOST=postgres_data
+    - POSTGRES_PORT=5432 # порт из окружения
+    - POSTGRES_DB=${POSTGRES_DB}
+    - POSTGRES_USER=${POSTGRES_USER}
+    - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    - PYTHONPATH=/opt/airflow # чтобы скрипты из etl находились в поиске
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./etl:/opt/airflow/etl
+    - ./logs:/opt/airflow/logs
+    - ./data:/opt/airflow/data # сырые данные (скрипт генерации делает)
+  depends_on:
+    - postgres_airflow
+    - postgres_data
+  restart: unless-stopped
+
 services:
-  postgres:
-    env_file:
-      - .env  # чтобы читать окружение 
+  postgres_data:
     image: postgres:16-alpine
-    container_name: diploma_postgres
-    restart: unless-stopped
+    container_name: diploma_postgres_data
+    env_file:
+      - .env # чтобы читать окружение 
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
-      - "${POSTGRES_PORT}:5432"  # порт из окружения
+      - "${POSTGRES_PORT}:5432" # порт из окружения
     volumes:
       - diploma_pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -19,5 +44,87 @@ services:
       timeout: 5s
       retries: 5
 
+  # бд для метаданных Airflow
+  postgres_airflow:
+    image: postgres:16-alpine
+    container_name: diploma_airflow_metadb
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+    volumes:
+      - airflow_meta_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # инициализация базы Airflow и создание пользователя
+  airflow-init:
+    <<: *airflow-common
+    container_name: diploma_airflow_init
+    #entrypoint: /bin/bash
+    command: bash -c "airflow db init && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com"
+    depends_on:
+      postgres_airflow:
+        condition: service_healthy
+    restart: "no"
+    ports: [] # не нужен порт
+
+  # Airflow UI
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: diploma_airflow_webserver
+    ports:
+      - "8080:8080"
+    command: bash -c "mkdir -p /opt/airflow/logs && airflow webserver" # папка logs (на случай отсутствия прав)
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully  
+
+  # Airflow scheduler
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: diploma_airflow_scheduler
+    command: bash -c "mkdir -p /opt/airflow/logs && airflow scheduler" # папка logs
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully 
+
+  # бд для Metabase - подключается к текущей бд
+  # инициализация базы данных metabase
+  metabase-init:
+    image: postgres:16-alpine
+    container_name: diploma_metabase_init
+    env_file:
+      - .env
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    command: >
+      sh -c "until pg_isready -h postgres_data -p 5432 -U ${POSTGRES_USER}; do sleep 2; done &&
+             psql -h postgres_data -p 5432 -U ${POSTGRES_USER} -c 'CREATE DATABASE metabase;' || true"
+    depends_on:
+      postgres_data:
+        condition: service_healthy
+    restart: "no"
+  metabase:
+    image: metabase/metabase:latest
+    container_name: diploma_metabase
+    ports:
+      - "3000:3000"
+    depends_on:
+      metabase-init:
+        condition: service_completed_successfully
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_HOST: postgres_data
+      MB_DB_PORT: 5432
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+    restart: unless-stopped
+
 volumes:
-  diploma_pg_data:
+  diploma_pg_data: # бд постгресса для данных
+  airflow_meta_data: # бд метаданных Airflow
