@@ -1,72 +1,73 @@
 #!/bin/bash
 set -e
 
-# ================== 1. Проверка Docker и Docker Compose ==================
+# 1. Проверка окружения
 if ! command -v docker &> /dev/null; then
     echo "ОШИБКА: Docker не установлен. Установите Docker и повторите запуск."
     exit 1
 fi
 
-if ! docker compose version &> /dev/null && ! docker-compose version &> /dev/null; then
-    echo "ОШИБКА: Docker Compose не найден. Установите плагин compose или docker-compose."
-    exit 1
-fi
-
-# ================== 2. Настройка переменных окружения ==================
 if [ ! -f .env ]; then
-    echo "Файл .env отсутствует. Создаю из примера .env.example..."
+    echo "Файл .env отсутствует. Создаю из .env.example..."
     cp .env.example .env
-    echo "Создан файл .env на основе примера. Проверьте настройки и запустите скрипт повторно."
+    echo "Проверьте настройки в .env и запустите скрипт снова."
     exit 1
 fi
 
-# Загружаем переменные из .env (только для предупреждений, не экспортируя в окружение)
-source .env 2>/dev/null || true
+# Экспортируем переменные для использования в скрипте (ожидание БД)
+export $(grep -v '^#' .env | xargs)
 
-# ================== 3. Генерация синтетических данных (опционально) ==================
-NEED_GENERATE=0
-if [ ! -d data/raw ] || [ -z "$(ls -A data/raw 2>/dev/null)" ]; then
-    echo "Каталог data/raw пуст или отсутствует."
-    NEED_GENERATE=1
-else
-    read -p "Данные уже существуют. Хотите пересоздать их? (y/N): " -r
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-        NEED_GENERATE=1
-    fi
-fi
-
-if [ "$NEED_GENERATE" -eq 1 ]; then
-    if ! command -v python3 &> /dev/null; then
-        echo "ОШИБКА: Python3 не установлен. Установите Python3 и библиотеки из requirements.txt, затем запустите генерацию вручную."
-        exit 1
-    fi
-    echo "Генерация синтетических данных..."
-    python3 generate_data.py
-    echo "Данные сгенерированы в data/raw/"
-fi
-
-# ================== 4. Сборка и запуск контейнеров ==================
-echo "Сборка и запуск контейнеров..."
+# 2. Запуск контейнеров 
+echo "Сборка и запуск контейнеров (может занять несколько минут)..."
 docker compose up --build -d
 
-# ================== 5. Ожидание готовности сервисов ==================
-echo "Ожидание готовности баз данных и Airflow..."
-# Ждём, когда postgres_data станет доступен
-until docker exec diploma_postgres_data pg_isready -U "${POSTGRES_USER:-diploma_user}" -d "${POSTGRES_DB:-diploma}" &> /dev/null; do
-    sleep 2
+# 3. Ожидание готовности 
+echo "Ожидание готовности базы данных..."
+until docker exec diploma_postgres_data pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" &> /dev/null; do
+    echo "База данных еще не готова, ждем..."
+    sleep 3
 done
 
-# Airflow инициализируется примерно через 10-15 секунд после готовности БД
-echo "Ожидание запуска Airflow..."
-sleep 15
+echo "Ожидание инициализации Airflow (60 секунд)..."
+sleep 60
 
-# ================== 6. Запуск DAG (опционально) ==================
-read -p "Запустить ETL-пайплайн в Airflow? (y/N): " -r
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    echo "Запуск DAG wish_etl_pipeline..."
-    docker exec diploma_airflow_scheduler airflow dags trigger wish_etl_pipeline
-    echo "DAG запущен. Наблюдать за выполнением можно в Airflow UI (http://localhost:8080)."
+# 4. Генерация данных внутри контейнера 
+RUN_GEN=0
+if [ -z "$(ls -A data/raw 2>/dev/null)" ]; then
+    echo "Каталог data/raw пуст. Запускаю генерацию..."
+    RUN_GEN=1
+else
+    echo "-------------------------------------------------------"
+    read -p "Данные уже существуют в data/raw. Пересоздать? (y/N): " -r
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        RUN_GEN=1
+    fi
 fi
 
-echo "Готово. Airflow UI: http://localhost:8080 (логин: admin, пароль: admin)"
-echo "Metabase: http://localhost:3000 (при первом входе создайте администратора)"
+if [ "$RUN_GEN" -eq 1 ]; then
+    echo "Выполнение generate_data.py в контейнере scheduler..."
+    docker exec diploma_airflow_scheduler python /opt/airflow/generate_data.py
+    
+    echo "Проверка сгенерированных файлов в data/raw/:"
+    # Выводим список файлов через ls внутри контейнера для верификации
+    docker exec diploma_airflow_scheduler ls -lh /opt/airflow/data/raw/
+    echo "Генерация завершена успешно."
+fi
+
+# 5. Запуск ETL-пайплайна в Airflow
+echo "-------------------------------------------------------"
+read -p "Запустить ETL-пайплайн в Airflow прямо сейчас? (y/N): " -r
+echo
+if [[ $REPLY =~ ^[Yy]$ ]]; then
+    echo "Активация и запуск DAG wish_etl_pipeline..."
+    # unpause делает DAG активным (синий переключатель в UI)
+    docker exec diploma_airflow_scheduler airflow dags unpause wish_etl_pipeline
+    docker exec diploma_airflow_scheduler airflow dags trigger wish_etl_pipeline
+    echo "Пайплайн запущен! Следить за прогрессом: http://localhost:8080"
+fi
+
+echo "======================================================="
+echo "ПРОЕКТ ЗАПУЩЕН УСПЕШНО"
+echo "Airflow UI: http://localhost:8080 (admin / admin)"
+echo "Metabase:   http://localhost:3000"
+echo "======================================================="
