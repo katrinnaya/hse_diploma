@@ -82,6 +82,7 @@ def transform_to_curated():
         min_date, max_date = pd.Timestamp('2025-11-01'), pd.Timestamp('2025-12-31') # запас на случай пустых данных
         
     dim_date = pd.DataFrame({'full_date': pd.date_range(min_date, max_date, freq='D')}) # если нет даты, то генерация диапазона дней
+    dim_date['date_key'] = dim_date['full_date'].dt.strftime('%Y-%m-%d') # стабильный строковый ключ для JOIN
     dim_date['date_id'] = dim_date.index + 1
     dim_date['year'] = dim_date['full_date'].dt.year
     dim_date['month'] = dim_date['full_date'].dt.month
@@ -100,8 +101,9 @@ def transform_to_curated():
     
     # dim_volunteer. таблица исполнителей с привязкой к измерениям
     dim_volunteer = volunteers.rename(columns={'id': 'volunteer_id'}).copy()
-    dim_volunteer['full_date'] = pd.to_datetime(dim_volunteer['created_date']).dt.normalize() # чтобы была чистая календарная дата
-    dim_volunteer = dim_volunteer.merge(dim_date[['date_id', 'full_date']], on='full_date', how='left')
+    dim_volunteer['date_key'] = pd.to_datetime(dim_volunteer['created_date'], errors='coerce').dt.strftime('%Y-%m-%d')
+    dim_volunteer = dim_volunteer.merge(dim_date[['date_id', 'date_key']], on='date_key', how='left')
+
     dim_volunteer = dim_volunteer.rename(columns={'date_id': 'registration_date_id'})
     dim_volunteer = dim_volunteer[['volunteer_id', 'name', 'email', 'phone', 'registration_date_id']]
     
@@ -122,10 +124,10 @@ def transform_to_curated():
     fact = wishes.rename(columns={'id': 'wish_event_id'}).copy()
     fact['created_date'] = pd.to_datetime(fact['created_date'], errors='coerce')
     fact['fulfilled_date'] = pd.to_datetime(fact['fulfilled_date'], errors='coerce')
-    fact['full_date'] = fact['created_date'].dt.normalize() # чтобы была чистая календарная дата
+    fact['date_key'] = fact['created_date'].dt.strftime('%Y-%m-%d') # строковый ключ для JOIN
 
     # присоединить внешние ключи к каждой строке заявки
-    fact = fact.merge(dim_date[['date_id', 'full_date']], on='full_date', how='left')
+    fact = fact.merge(dim_date[['date_id', 'date_key']], on='date_key', how='left')
     fact = fact.merge(dim_status, left_on='status_type', right_on='status_id', how='left')
     fact = fact.merge(dim_gift_category, on='gift_category', how='left')
     fact = fact.merge(dim_user[['user_id', 'department_id', 'region_id']], on='user_id', how='left')

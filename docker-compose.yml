@@ -8,6 +8,15 @@ x-airflow-common: &airflow-common # якорь, чтобы не было дуб�
     - AIRFLOW__WEBSERVER__RBAC=True
     - AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE=Europe/Moscow
 
+    # SMTP для интеграции с почтовым сервисом Mailpit
+    - AIRFLOW__SMTP__SMTP_HOST=mailpit
+    - AIRFLOW__SMTP__SMTP_PORT=1025
+    - AIRFLOW__SMTP__SMTP_USER=airflow
+    - AIRFLOW__SMTP__SMTP_PASSWORD=airflow
+    - AIRFLOW__SMTP__SMTP_STARTTLS=False
+    - AIRFLOW__SMTP__SMTP_SSL=False
+    - AIRFLOW__SMTP__SMTP_MAIL_FROM=airflow@diploma.local
+
     - POSTGRES_HOST=postgres_data
     - POSTGRES_PORT=5432 # порт из окружения
     - POSTGRES_DB=${POSTGRES_DB}
@@ -22,6 +31,7 @@ x-airflow-common: &airflow-common # якорь, чтобы не было дуб�
   depends_on:
     - postgres_airflow
     - postgres_data
+    - mailpit
   restart: unless-stopped
 
 services:
@@ -124,6 +134,13 @@ services:
       MB_DB_USER: ${POSTGRES_USER}
       MB_DB_PASS: ${POSTGRES_PASSWORD}
     restart: unless-stopped
+  mailpit: # почтовый сервер заглушка (для проверки уведомлений)
+    image: axllent/mailpit:latest
+    container_name: diploma_mailpit
+    command: ["--smtp-auth-accept-any", "--smtp-auth-allow-insecure"] # принимать любые логины и пароли
+    ports:
+      - "8025:8025" # Веб-интерфейс для просмотра писем
+      - "1025:1025" # SMTP-порт для приема писем от Airflow
 
 volumes:
   diploma_pg_data: # бд постгресса для данных

@@ -60,14 +60,12 @@ read -p "Запустить ETL-пайплайн в Airflow прямо сейч�
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo "Активация и запуск DAG wish_etl_pipeline..."
-    # unpause делает DAG активным (синий переключатель в UI)
+    # unpause делает DAG активным 
     docker exec diploma_airflow_scheduler airflow dags unpause wish_etl_pipeline
     docker exec diploma_airflow_scheduler airflow dags trigger wish_etl_pipeline
     echo "Пайплайн запущен! Следить за прогрессом: http://localhost:8080"
 fi
 
-echo "======================================================="
 echo "ПРОЕКТ ЗАПУЩЕН УСПЕШНО"
 echo "Airflow UI: http://localhost:8080 (admin / admin)"
 echo "Metabase:   http://localhost:3000"
-echo "======================================================="
