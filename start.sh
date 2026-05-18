@@ -69,3 +69,4 @@ fi
 echo "ПРОЕКТ ЗАПУЩЕН УСПЕШНО"
 echo "Airflow UI: http://localhost:8080 (admin / admin)"
 echo "Metabase:   http://localhost:3000"
+echo "Mailpit:   http://localhost:8025"
